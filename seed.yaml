@@ -1,0 +1,91 @@
+schemaVersion: "2.0"
+id: default-agentic-sdlc
+version: "2.0.0"
+defaults:
+  agentProvider: codex
+  maxParallel: 5
+  agentTimeoutSeconds: 900
+  maxReworkCycles: 2
+  failClosedOnMissingEvidence: true
+profiles:
+  - {id: product, role: product, provider: codex}
+  - {id: architecture, role: architecture, provider: codex}
+  - {id: security, role: security, provider: codex}
+  - {id: compliance, role: compliance, provider: codex}
+  - {id: test, role: test, provider: codex}
+  - {id: implementation, role: implementation, provider: codex}
+  - {id: release, role: release-engineering, provider: codex}
+stages:
+  - id: product-brief
+    kind: agent
+    profile: product
+    task: prd
+  - id: refine
+    dependsOn: [product-brief]
+    kind: agentGroup
+    profiles: [architecture, security, compliance, test, release]
+    mode: parallel
+    task: refine
+    outputSchema: discipline-report-v1
+  - id: specification
+    kind: merge
+    dependsOn: [refine]
+    strategy: require-resolution
+  - id: approve-spec
+    kind: humanGate
+    dependsOn: [specification]
+    subject: specification
+    requiredRole: product-owner
+  - id: technical-plan
+    kind: agent
+    dependsOn: [approve-spec]
+    profile: implementation
+    task: plan
+  - id: implement
+    kind: agent
+    dependsOn: [technical-plan]
+    profile: implementation
+    task: implement
+    workspace: isolated
+  - id: write-tests
+    kind: agentGroup
+    dependsOn: [implement]
+    profiles: [test]
+    mode: parallel
+    task: write-tests
+  - id: checks
+    kind: deterministic
+    dependsOn: [write-tests]
+    taskSet: repository-checks
+  - id: draft-pr
+    kind: ci
+    dependsOn: [checks]
+    provider: github-actions
+    operation: publish-draft-and-observe
+  - id: diagnose
+    kind: agent
+    dependsOn: [draft-pr]
+    profile: test
+    task: diagnose
+  - id: verify
+    kind: agentGroup
+    dependsOn: [diagnose]
+    profiles: [product, architecture, security, compliance, test, release]
+    mode: parallel
+    task: verify
+    outputSchema: discipline-report-v1
+  - id: quality-gate
+    kind: policyGate
+    dependsOn: [verify]
+    policy: required-evidence-and-findings
+    onRework: implement
+  - id: release-approval
+    kind: humanGate
+    dependsOn: [quality-gate]
+    subject: candidate-revision
+    requiredRole: release-approver
+  - id: publish
+    kind: ci
+    dependsOn: [release-approval]
+    provider: github-actions
+    operation: mark-ready-and-confirm

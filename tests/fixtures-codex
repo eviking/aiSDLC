@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+if(process.argv.includes('--version')){console.log('codex-cli 0.179.0');process.exit()}
+process.stdin.resume()
+console.log('{"type":"thread.started","thread_id":"fixture"}')
+console.log('{"type":"unknown.future.event"}')
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'{"fixture":true}'}}))

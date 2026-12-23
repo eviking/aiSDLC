@@ -1,0 +1,18 @@
+services:
+  api:
+    build: .
+    ports: ["127.0.0.1:8787:8787"]
+    environment:
+      AUTH_MODE: local
+      BIND: 0.0.0.0
+    volumes: ["state:/app/.data"]
+  worker:
+    build: .
+    command: ["node","worker.ts"]
+    volumes: ["state:/app/.data"]
+  maintenance:
+    build: .
+    command: ["node","maintenance.ts"]
+    volumes: ["state:/app/.data"]
+volumes:
+  state: {}

@@ -1,0 +1,223 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "topic": { "type": "string", "minLength": 1 },
+          "recommendation": { "type": "string", "minLength": 1 },
+          "rationale": { "type": "string", "minLength": 1 },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "required": ["topic", "recommendation", "rationale", "sources"]
+      }
+    },
+    "schemaVersion": { "const": "1.0" },
+    "role": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$" },
+    "phase": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$" },
+    "subjectDigest": { "type": "string", "minLength": 1 },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "statement": { "type": "string", "minLength": 1 }
+        },
+        "required": ["id", "statement"]
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "severity": { "enum": ["info", "low", "medium", "high", "critical"] },
+          "status": { "enum": ["open", "resolved"] },
+          "requirementRefs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "summary": { "type": "string", "minLength": 1 },
+          "recommendedAction": { "type": "string", "minLength": 1 }
+        },
+        "required": [
+          "id",
+          "severity",
+          "status",
+          "requirementRefs",
+          "evidenceRefs",
+          "summary",
+          "recommendedAction"
+        ]
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "verdict": { "enum": ["pass", "blocked", "changes_requested", "unknown"] },
+    "assessments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "outcome": { "enum": ["pass", "fail", "unknown"] },
+          "rationale": { "type": "string", "minLength": 1 },
+          "evidenceRefs": {
+            "type": "array",
+            "items": { "type": "string" },
+            "uniqueItems": true
+          }
+        },
+        "required": ["id", "outcome", "rationale", "evidenceRefs"]
+      }
+    },
+    "prd": {
+      "type": "object",
+      "properties": {
+        "user": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "problem": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "journey": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "scope": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "exclusions": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "kmos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "metric": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "target": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "measurement": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": ["metric", "target", "measurement"],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": ["user", "problem", "journey", "scope", "exclusions", "kmos"],
+      "additionalProperties": false
+    },
+    "releaseObligations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "action", "requirementRefs"],
+        "properties": {
+          "category": { "enum": ["governance", "recovery", "ownership"] },
+          "action": { "type": "string", "pattern": "\\S" },
+          "requirementRefs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "technicalPlan": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "technicalDebt": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "changeSet": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "extension": { "type": "string", "pattern": "^[a-zA-Z0-9]{1,12}$" },
+          "content": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "requirementRefs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
+            "minItems": 1
+          }
+        },
+        "required": ["extension", "content", "requirementRefs"],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "diagnosis": {
+      "type": "object",
+      "properties": {
+        "cause": { "enum": ["code", "test", "environment", "unknown"] },
+        "observed": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "expected": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "rootCause": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "action": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "requirementRefs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "cause",
+        "observed",
+        "expected",
+        "rootCause",
+        "action",
+        "requirementRefs"
+      ],
+      "additionalProperties": false
+    },
+    "feedback": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "requirementChecks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "outcome": { "enum": ["pass", "fail", "unknown"] },
+          "rationale": { "type": "string", "minLength": 1 },
+          "evidenceRefs": {
+            "type": "array",
+            "items": { "type": "string" },
+            "uniqueItems": true
+          }
+        },
+        "required": ["id", "outcome", "rationale", "evidenceRefs"]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "role",
+    "phase",
+    "subjectDigest",
+    "requirements",
+    "findings",
+    "questions",
+    "verdict"
+  ]
+}

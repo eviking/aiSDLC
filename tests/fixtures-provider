@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+const args=process.argv.slice(2)
+const output=v=>console.log(JSON.stringify(v))
+const claude=args.includes('-p')
+if(args[0]==='--version'){console.log('codex-cli 0.180.0');process.exit()}
+if(args[0]==='auth'){output({loggedIn:true,authMethod:'claude.ai'});process.exit()}
+if(args[0]==='login'){console.log('Logged in using ChatGPT');process.exit()}
+process.stdin.resume()
+let input=''
+process.stdin.on('data',x=>input+=x)
+process.stdin.on('end',()=>{
+if(input.includes('keyfixture')||args.join(' ').includes('keyfixture'))process.exit(42)
+const key=process.env[claude?'ANTHROPIC_API_KEY':'CODEX_API_KEY']
+if(process.env[claude?'CODEX_API_KEY':'ANTHROPIC_API_KEY'])process.exit(43)
+const data={mode:key?'key':'subscription',model:args[args.indexOf(claude?'--model':'-m')+1],tools:args[args.indexOf(claude?'--tools':'--sandbox')+1]}
+if(claude){
+if(!args.includes('--restricted')||!args.includes('--strict-mcp-config')||args.includes('--bare')!==!!key)process.exit(44)
+output({type:'system',subtype:'init',session_id:'claude-test'})
+output({type:'assistant',message:{content:[{type:'tool_use',name:'Read',id:'itemA'}]}})
+output({type:'user',message:{content:[{type:'tool_result',tool_use_id:'itemA'}]}})
+output({type:'result',subtype:'success',result:JSON.stringify(data),usage:{input_tokens:8,output_tokens:4}})
+}else output({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(data)}})
+})

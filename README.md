@@ -2,6 +2,12 @@
 
 A single-host workflow controller with an HTTP API, SQLite journal, independent execution workers, retention service and browser workspace. [Architecture decision](docs/ADR.md) · [Operations and trust boundaries](docs/operations.md) · [Provider setup](docs/providers.md) · [Event contract](docs/events.md) · [Validation](docs/validation.md)
 
+## GitHub projects
+
+Use **Integrations → Connect GitHub repository** to check out a branch and propose a project team. Edit the team's definitions and prompts in **Agents**, then launch a delivery from **New run**. Passing changes open a draft pull request. See [GitHub setup, checks and publication](docs/github.md).
+
+The overview groups runs by project and status. Select a stage to inspect the work behind it. Each run also has dedicated views for agent history, evidence and events.
+
 ## Local demo
 
 Use Node 26.11, npm and Git. Run from the repository root.
