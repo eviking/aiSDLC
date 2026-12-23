@@ -1,0 +1,2 @@
+# 001 · Single host first
+The new repository contains only the PRD. Node 26, Git, Compose and Codex are installed. PostgreSQL is absent. Use native TypeScript execution, SQLite WAL with short synchronous transactions, a separate worker and content-addressed files for credential-free startup and consistent backups. Keep the database on one local disk. Multiple hosts require a PostgreSQL scheduler migration. Use browser modules and native forms to avoid a build service. Only the worker runs processes.

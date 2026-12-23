@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "required": [
+    "runId",
+    "taskId",
+    "role",
+    "phase",
+    "subjectDigest",
+    "policy",
+    "evidence",
+    "tools",
+    "timeout",
+    "stepExecutionId"
+  ],
+  "properties": {
+    "role": { "type": "string" },
+    "phase": { "type": "string" },
+    "subjectDigest": { "type": "string" },
+    "tools": { "enum": ["workspace-write", "read-only"] },
+    "evidence": { "type": "array", "items": { "type": "string" } }
+  }
+}

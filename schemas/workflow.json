@@ -1,0 +1,165 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "enum": ["1.0", "2.0"] },
+    "id": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$" },
+    "version": { "type": "string", "minLength": 1 },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agentProvider": { "const": "codex" },
+        "maxParallel": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "agentTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "maxReworkCycles": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "failClosedOnMissingEvidence": { "const": true },
+        "tokenBudget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        }
+      },
+      "required": [
+        "agentProvider",
+        "maxParallel",
+        "agentTimeoutSeconds",
+        "maxReworkCycles",
+        "failClosedOnMissingEvidence"
+      ]
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "provider": { "enum": ["codex", "claude", "fake"] },
+          "enabled": { "type": "boolean" },
+          "instructions": { "type": "string", "minLength": 1 },
+          "model": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "tools": { "enum": ["read-only", "workspace-write"] },
+          "timeout": { "type": "integer", "minimum": 1, "maximum": 3600 },
+          "outputSchema": { "const": "discipline-report-v1" },
+          "inputSchema": { "const": "context-v1" },
+          "definitions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "rules": { "type": "string", "minLength": 1, "maxLength": 8000 },
+          "guidelines": { "type": "string", "minLength": 1, "maxLength": 8000 }
+        },
+        "required": ["id", "role", "provider"]
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "kind": {
+            "enum": [
+              "agent",
+              "agentGroup",
+              "merge",
+              "humanGate",
+              "policyGate",
+              "ci",
+              "deterministic"
+            ]
+          },
+          "enabled": { "type": "boolean" },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+            },
+            "uniqueItems": true
+          },
+          "profile": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+            },
+            "uniqueItems": true
+          },
+          "mode": { "const": "parallel" },
+          "task": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "outputSchema": { "const": "discipline-report-v1" },
+          "strategy": { "const": "require-resolution" },
+          "requiredRole": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "subject": { "enum": ["specification", "candidate-revision"] },
+          "workspace": { "const": "isolated" },
+          "taskSet": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "provider": { "const": "github-actions" },
+          "operation": {
+            "enum": ["publish-draft-and-observe", "mark-ready-and-confirm"]
+          },
+          "policy": { "const": "required-evidence-and-findings" },
+          "onRework": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+          },
+          "when": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stage": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
+              },
+              "status": { "enum": ["succeeded", "skipped"] }
+            },
+            "required": ["stage", "status"]
+          }
+        },
+        "required": ["id", "kind"]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "version",
+    "defaults",
+    "profiles",
+    "stages"
+  ]
+}

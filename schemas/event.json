@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "runId",
+    "eventId",
+    "timestamp",
+    "type",
+    "producer",
+    "correlation",
+    "sequence",
+    "payload",
+    "redaction"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "type": { "type": "string" },
+    "producer": { "type": "object", "additionalProperties": true },
+    "correlation": { "type": "object", "additionalProperties": true },
+    "redaction": { "type": "object", "additionalProperties": true },
+    "payload": { "type": "object", "additionalProperties": true },
+    "runId": { "type": "string" },
+    "eventId": { "type": "string" },
+    "timestamp": { "type": "string" }
+  }
+}
