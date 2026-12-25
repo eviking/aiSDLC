@@ -82,6 +82,19 @@ async function identity(req) {
     check(false, "Invalid token", 401);
   }
 }
+function permissions(actor: string) {
+  const users = config("users"),
+    user = users[actor],
+    admin =
+      local ||
+      actor === env.ADMIN_SUB ||
+      user?.roles?.includes("administrator");
+  const can = (role) => admin || user?.roles?.includes(role),
+    requireRole = (role) => check(can(role), "Requires " + role, 403),
+    access = (repo) => admin || user?.repositories?.includes(repo.id);
+  check(admin || user?.roles?.length, "Unauthorized", 403);
+  return { users, can, requireRole, access, admin };
+}
 const parse = (s) => YAML.parse(s, { maxAliasCount: 10 });
 export function metrics(runs) {
   const done = runs.filter((r) => r.completed),
@@ -136,6 +149,8 @@ export function metrics(runs) {
   };
 }
 const viewerAssets = new Map([
+  ["/graph.js", "public/graph.js"],
+  ["/run-live.js", "public/run-live.js"],
   ["/output.js", "public/output.js"],
   [
     "/vendor/highlight.js",
@@ -229,17 +244,8 @@ export const server = http.createServer(async (req, res) => {
         "JSON from same origin required",
         403,
       );
-    const actor = await identity(req),
-      users = config("users"),
-      user = users[actor],
-      admin =
-        local ||
-        actor === env.ADMIN_SUB ||
-        user?.roles?.includes("administrator");
-    const can = (role) => admin || user?.roles?.includes(role),
-      requireRole = (role) => check(can(role), "Requires " + role, 403),
-      access = (repo) => admin || user?.repositories?.includes(repo.id);
-    check(admin || user?.roles?.length, "Unauthorized", 403);
+    const actor = await identity(req);
+    const { users, can, requireRole, access, admin } = permissions(actor);
     const body = raw.length ? JSON.parse(raw.toString()) : {},
       key = req.headers["idempotency-key"];
     const limit = Math.min(500, Math.max(1, Number(q.get("limit") || 100))),
@@ -670,7 +676,9 @@ export const server = http.createServer(async (req, res) => {
       });
     }
     if (action === "events" || action === "stream") {
-      let cursor = Number(req.headers["last-event-id"] || q.get("cursor") || 0);
+      const rawCursor = req.headers["last-event-id"] ?? q.get("cursor") ?? "0";
+      check(typeof rawCursor === "string" && /^\d+$/.test(rawCursor));
+      let cursor = Number(rawCursor);
       check(Number.isSafeInteger(cursor) && cursor >= 0);
       check(cursor >= (r.removed || 0), "Resync from run snapshot", 410);
       const clauses = ["run=?", "seq>?"],
@@ -707,13 +715,27 @@ export const server = http.createServer(async (req, res) => {
       });
       res.write(": connected\n\n");
       let ticks = 0;
-      const timer = setInterval(() => {
-        if (++ticks >= 240 || res.writableLength > 1e6) return res.end();
-        for (const e of read()) {
-          cursor = e.seq;
-          res.write("id: " + cursor + "\ndata: " + e.body + "\n\n");
+      let checking = false;
+      const timer = setInterval(async () => {
+        if (checking || res.destroyed || res.writableEnded) return;
+        checking = true;
+        try {
+          if (++ticks >= 240 || res.writableLength > 1e6) return res.end();
+          if (!local) {
+            if ((await identity(req)) !== actor || res.destroyed)
+              return res.end();
+            if (!permissions(actor).access(r.repo)) return res.end();
+          }
+          for (const e of read()) {
+            cursor = e.seq;
+            res.write("id: " + cursor + "\ndata: " + e.body + "\n\n");
+          }
+          if (ticks % 40 === 0) res.write(": heartbeat\n\n");
+        } catch {
+          res.end();
+        } finally {
+          checking = false;
         }
-        if (ticks % 40 === 0) res.write(": heartbeat\n\n");
       }, 250);
       res.on("close", () => clearInterval(timer));
       return;
