@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createInterface } from "node:readline/promises";
 import { exercise } from "./graph-browser.mjs";
 import { exercise as independent } from "../aisdlc-6dbad9d7-609a-4d5d-9fde-1244d6456e0a-0-test-3.test.mjs";
+import { exercise as recovery } from "../aisdlc-6dbad9d7-609a-4d5d-9fde-1244d6456e0a-1-test-2.test.mjs";
 
+assert.equal(typeof recovery, "function");
 assert.equal(typeof independent, "function");
 assert.equal(typeof exercise, "function");
 
@@ -29,6 +31,7 @@ export async function packaged(browser, origin, setZoom) {
     }
   }
   await check("independent", independent);
+  await check("independent cycle 1", recovery);
   await check("interaction", (page) =>
     exercise(page, origin, engine === "chromium"),
   );

@@ -1,6 +1,7 @@
 // TEST-003/004/006. Standalone fixture check. The packaged browser job also
 // invokes exercise(page, origin) on an isolated page with same-origin assets.
 import assert from "node:assert/strict";
+import { arch, cpus, platform, release, totalmem } from "node:os";
 import { palette, presentation, expected } from "./graph-states.mjs";
 import { project } from "../public/graph.js";
 function fixture(size) {
@@ -64,6 +65,103 @@ assert.deepEqual(
   ],
 );
 
+// TEST-012. Self-contained for page.evaluate and deterministic Node replay.
+export function refreshMeter() {
+  const records = new Map();
+  let latest = 1,
+    duplicates = 0,
+    notifications = 0,
+    failure;
+  const meter = {
+    notify(seq) {
+      notifications++;
+      if (seq !== notifications + 1) failure = "Notification order";
+    },
+    receive(run, started, previous) {
+      const seq = run.seq;
+      if (seq === latest) {
+        duplicates++;
+        return;
+      }
+      if (
+        run.id !== "fixture" ||
+        !Number.isSafeInteger(seq) ||
+        seq < latest ||
+        seq > notifications + 1
+      ) {
+        failure = "Invalid benchmark receipt";
+        return;
+      }
+      const state = seq % 2 ? "running" : "retrying";
+      const targets = run.steps.filter((s) => s.stepExecutionId === "exec-0");
+      if (targets.length !== 1 || targets[0].status !== state)
+        failure = "Invalid fixture at " + seq + " expected " + state;
+      // Keep missing samples for diagnostics without retaining detached graphs.
+      const prior = records.get(latest);
+      if (prior) {
+        delete prior.previous;
+        delete prior.candidate;
+      }
+      latest = seq;
+      records.set(seq, {
+        started,
+        previous,
+        state,
+        key: JSON.stringify([run.id, "step", "exec-0"]),
+        color: seq % 2 ? "rgb(21, 87, 173)" : "rgb(104, 49, 170)",
+      });
+      return true;
+    },
+    frame(seq, view, now) {
+      const record = records.get(seq);
+      if (seq !== latest || record.elapsed !== undefined) return true;
+      if (
+        view.seq !== seq ||
+        view.key !== record.key ||
+        view.state !== record.state ||
+        view.color !== record.color ||
+        !view.node ||
+        view.node === record.previous
+      ) {
+        record.candidate = null;
+        return false;
+      }
+      if (record.candidate !== view.node) {
+        record.candidate = view.node;
+        return false;
+      }
+      record.elapsed = now - record.started;
+      delete record.previous;
+      delete record.candidate;
+      return true;
+    },
+    settled(count) {
+      return !!failure || records.get(count + 1)?.elapsed !== undefined;
+    },
+    finish(count) {
+      if (failure) throw Error(failure);
+      const samples = [];
+      for (const [seq, record] of records) {
+        if (!Number.isFinite(record.elapsed) || record.elapsed < 0)
+          throw Error("Missing render at " + seq + " expected " + record.state);
+        samples.push(record.elapsed);
+      }
+      if (notifications !== count || latest !== count + 1)
+        throw Error("Incomplete delivery through sequence " + latest);
+      return {
+        notifications,
+        received: records.size,
+        rendered: samples.length,
+        duplicates,
+        coalesced: notifications - records.size,
+        samples,
+      };
+    },
+  };
+  if (typeof window === "undefined") return meter;
+  window.meter = meter;
+}
+
 export async function exercise(page, origin, measure = false, options = {}) {
   let run = fixture(4),
     status = 200;
@@ -104,13 +202,34 @@ export async function exercise(page, origin, measure = false, options = {}) {
       const data = await json.call(this);
       if (data?.id === "fixture") {
         const started = (window.receipt = performance.now());
-        if (window.samples && data.seq > window.sampleSeq) {
-          window.sampleSeq = data.seq;
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              window.samples.push(performance.now() - started);
-            }),
-          );
+        const meter = window.meter;
+        if (meter) {
+          const key = JSON.stringify(["fixture", "step", "exec-0"]);
+          const selector = "#workflowGraph [data-node='" + key + "']";
+          if (meter.receive(data, started, document.querySelector(selector))) {
+            const seq = data.seq;
+            const observe = () => {
+              const nodes = document.querySelectorAll(selector);
+              const node = nodes.length === 1 ? nodes[0] : null;
+              const chip = node?.querySelector(".graphState");
+              const status = document.querySelector("#runStatus")?.textContent;
+              const view = {
+                seq: Number(/Update (\d+)$/.exec(status)?.[1]),
+                key: node?.dataset.node,
+                node,
+                state: chip?.checkVisibility({
+                  opacityProperty: true,
+                  visibilityProperty: true,
+                })
+                  ? chip.innerText
+                  : null,
+                color: chip && getComputedStyle(chip).backgroundColor,
+              };
+              if (!meter.frame(seq, view, performance.now()))
+                requestAnimationFrame(observe);
+            };
+            requestAnimationFrame(observe);
+          }
         }
       }
       return data;
@@ -168,13 +287,12 @@ export async function exercise(page, origin, measure = false, options = {}) {
   }
   async function notify() {
     run.seq++;
-    await page.evaluate(
-      (sequence) =>
-        window.source.onmessage({
-          data: JSON.stringify({ sequence, runId: "fixture" }),
-        }),
-      run.seq,
-    );
+    await page.evaluate((sequence) => {
+      window.meter?.notify(sequence);
+      window.source.onmessage({
+        data: JSON.stringify({ sequence, runId: "fixture" }),
+      });
+    }, run.seq);
   }
   const updated = () =>
     page.waitForFunction(
@@ -262,29 +380,51 @@ export async function exercise(page, origin, measure = false, options = {}) {
       initial.push(await elapsed());
       assert.equal(await nodes.count(), 1000);
     }
-    await page.evaluate(() => {
-      window.samples = [];
-      window.sampleSeq = 1;
-    });
+    await page.evaluate(refreshMeter);
+    // Schedule all deliveries independently of browser round trips.
     const start = performance.now();
-    // Delivery cadence is independent of the time needed to paint each snapshot.
-    for (let i = 0; i < 300; i++) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, start + (i + 1) * 200 - performance.now()),
-      );
-      run.steps[0].status = i % 2 ? "running" : "retrying";
-      await notify();
-    }
+    await Promise.all(
+      Array.from({ length: 300 }, async (_, i) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, start + (i + 1) * 200 - performance.now()),
+        );
+        run.steps[0].status = i % 2 ? "running" : "retrying";
+        await notify();
+      }),
+    );
+    // On timeout finish() identifies the first unconfirmed sequence.
+    await page
+      .waitForFunction(() => window.meter.settled(300), null, {
+        timeout: 5000,
+      })
+      .catch((error) => {
+        if (error.name !== "TimeoutError") throw error;
+      });
+    const { samples: refresh, ...counts } = await page.evaluate(() =>
+      window.meter.finish(300),
+    );
+    assert.equal(counts.received, counts.rendered);
+    assert.equal(counts.rendered + counts.coalesced, 300);
+    assert.equal(run.seq, 301);
     await updated();
-    await elapsed();
-    const refresh = await page.evaluate(() => window.samples);
-    assert(refresh.length > 0);
-    assert.equal(await nodes.count(), 1000);
+    assert.deepEqual(
+      await nodes.evaluateAll((items) => items.map((el) => el.dataset.node)),
+      run.steps.map((s) => JSON.stringify([run.id, "step", s.stepExecutionId])),
+    );
     assert.match(await nodes.first().innerText(), /running/);
     const p95 = (values) =>
       values.sort((a, b) => a - b)[Math.ceil(0.95 * values.length) - 1];
     console.log({
       browser: page.context().browser().version(),
+      machine: [
+        platform(),
+        release(),
+        arch(),
+        cpus()[0]?.model,
+        cpus().length,
+        totalmem(),
+      ],
+      ...counts,
       refreshSamples: refresh.length,
       initial: p95(initial),
       refresh: p95(refresh),

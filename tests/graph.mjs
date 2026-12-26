@@ -244,24 +244,31 @@ try {
   // TEST-009. Expiry must consume a post-expiry authorized snapshot.
   for (const scenario of [
     "ordinary",
+    "repeated",
+    "zero",
     "overlap",
     "retry",
     "close",
     "deny",
     "fallback",
   ]) {
+    let visible;
     const watcher = watchRun("past", {
       ...opts,
+      apply(snapshot) {
+        visible = snapshot;
+        opts.apply(snapshot);
+      },
       stream: scenario === "fallback" ? opts.stream : null,
     });
-    const accept = async (seq) => {
+    const accept = async (seq, extra = {}) => {
       assert.equal(requests.length, 1);
       assert.equal(requests[0].path, "runs/past");
-      requests.shift().resolve({ ...run, seq });
+      requests.shift().resolve({ ...run, seq, ...extra });
       await flush();
     };
     watcher.refresh();
-    await accept(3);
+    await accept(scenario === "zero" ? 0 : 3);
     if (scenario === "fallback") {
       sources.at(-1).onerror();
       assert(sources.at(-1).closed);
@@ -286,6 +293,16 @@ try {
       assert.equal(requests.length, 1);
     };
     await expire(0);
+    if (scenario === "zero") {
+      requests.shift().reject({ status: 410 });
+      await flush();
+      assert.equal(requests.length, 0, "detail expiry must not recurse");
+      watcher.refresh();
+      await accept(0);
+      assert.equal(seen.at(-1), "delay");
+      assert.equal(timers.size, 0);
+      watcher.refresh();
+    }
     if (scenario === "close" || scenario === "deny") {
       if (scenario === "close") watcher.close();
       else watcher.failure({ status: 403 });
@@ -307,9 +324,32 @@ try {
     await accept(9);
     assert.equal(seen.at(-1), 9);
     await expire(9);
-    await accept(12);
+    // TEST-011. Keep the rejected cursor across invalid manual retries.
+    let resume = 12;
+    if (scenario === "repeated") {
+      for (const [seq, extra] of [
+        [9, {}],
+        ...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1, 11].map((removed) => [
+          10,
+          { removed, steps: [] },
+        ]),
+      ]) {
+        const before = seen.length;
+        await accept(seq, extra);
+        assert.deepEqual(seen.slice(before), ["delay"]);
+        assert.equal(visible.seq, 9);
+        assert.equal(timers.size, 0);
+        assert.equal(requests.length, 0);
+        watcher.refresh();
+      }
+      resume = 10;
+      await accept(resume, { removed: resume, steps: [] });
+      assert.deepEqual(visible.steps, []);
+      assert.equal(timers.size, 2);
+    } else await accept(resume);
+    assert.equal(seen.at(-1), resume);
     const tick = timers.get(1000)();
-    assert.equal(requests[0].path, "runs/past/events?cursor=12");
+    assert.equal(requests[0].path, "runs/past/events?cursor=" + resume);
     requests.shift().resolve({ events: [] });
     await tick;
     watcher.close();

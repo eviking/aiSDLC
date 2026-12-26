@@ -4,7 +4,7 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
   let closed = false,
     busy = false,
     pending = false,
-    resync = false,
+    expiredCursor = null,
     source,
     poll,
     heartbeat,
@@ -26,7 +26,7 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
     disconnect();
     pending = false;
   }
-  function failure(error) {
+  function failure(error, requestedCursor) {
     if (closed) return;
     if ([401, 403, 404].includes(error?.status)) {
       close();
@@ -35,8 +35,10 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
     }
     disconnect();
     delayed();
-    if (error?.status === 410) {
-      resync = true;
+    // Only poll expiry triggers an automatic read. A failed detail read
+    // leaves the same lower bound in place for explicit retry.
+    if (error?.status === 410 && requestedCursor !== undefined) {
+      expiredCursor = requestedCursor;
       refresh();
     }
   }
@@ -72,13 +74,14 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
       };
     } else {
       poll = setInterval(async () => {
-        if (polling || closed) return;
+        if (polling || closed || version !== generation) return;
         polling = true;
+        const requestedCursor = cursor;
         try {
-          const result = await read(path + "/events?cursor=" + cursor);
+          const result = await read(path + "/events?cursor=" + requestedCursor);
           if (version === generation) result.events.forEach(receive);
         } catch (error) {
-          if (version === generation) failure(error);
+          if (version === generation) failure(error, requestedCursor);
         } finally {
           polling = false;
         }
@@ -94,15 +97,22 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
       return;
     }
     busy = true;
-    const recovering = resync;
+    const recovering = expiredCursor !== null;
     try {
       const next = await read(path);
       if (closed) return;
-      if (next.id !== id || !Number.isSafeInteger(next.seq) || next.seq < 0)
+      const invalidSequence = !Number.isSafeInteger(next?.seq) || next.seq < 0;
+      if (next?.id !== id || (!recovering && invalidSequence))
         return failure({ status: 404 });
       if (
+        invalidSequence ||
         next.seq < sequence ||
-        (recovering && next.seq < cursor) ||
+        (recovering && next.seq <= expiredCursor) ||
+        (expiredCursor !== null &&
+          next.removed !== undefined &&
+          (!Number.isSafeInteger(next.removed) ||
+            next.removed < 0 ||
+            next.removed > next.seq)) ||
         (removed && !next.removed)
       ) {
         if (!heartbeat) delayed();
@@ -113,9 +123,9 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
       removed = !!next.removed;
       // Apply any in-flight retention changes, but only a post-expiry read
       // can restore freshness and establish a new cursor.
-      if (resync && !recovering) return delayed();
+      if (expiredCursor !== null && !recovering) return delayed();
       if (removed || recovering) cursor = sequence;
-      resync = false;
+      expiredCursor = null;
       connect();
     } catch (error) {
       failure(error);
