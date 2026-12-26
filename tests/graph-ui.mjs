@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { palette, presentation, expected } from "./graph-states.mjs";
 // TEST-003/004/005/006. Run the application handlers against a minimal DOM.
 // Native keyboard dispatch, geometry and paint are checked in the browser job.
 import assert from "node:assert/strict";
@@ -161,8 +163,24 @@ const graph = () => get("#workflowGraph").innerHTML;
 await import("../public/app.js");
 await wait(() => sources.length === 1);
 assert.match(graph(), /data-node=/);
-assert.match(graph(), /changes requested/);
-assert.match(graph(), /sent to Product/);
+const rendered = () =>
+  [
+    ...graph().matchAll(
+      /<button type="button" data-node="([^"]+)">([\s\S]*?)<\/button>/g,
+    ),
+  ].map(([, key, body]) => [JSON.parse(key.replaceAll("&quot;", '"')), body]);
+const chip = (token) =>
+  '<span class="graphState gs' + token + '">' + palette[token][0] + "</span>";
+function checkNode(nodes, kind, id, token) {
+  const matches = nodes.filter(
+    ([[run, type, name]]) => run === "test" && type === kind && name === id,
+  );
+  assert.equal(matches.length, 1);
+  assert(matches[0][1].startsWith(chip(token)), id);
+}
+checkNode(rendered(), "step", "first", 9);
+checkNode(rendered(), "step", "second", 10);
+checkNode(rendered(), "gate", "gate", 12);
 assert.doesNotMatch(graph(), /PRIVATE/);
 const modal = get("dialog");
 const action = async (a) => {
@@ -188,12 +206,30 @@ for (const id of ["first", "second", "gate"]) {
 assert.equal(calls.length, 2);
 function event() {
   snapshot.seq++;
-  sources
-    .at(-1)
-    .onmessage({
-      data: JSON.stringify({ runId: "test", sequence: snapshot.seq }),
-    });
+  sources.at(-1).onmessage({
+    data: JSON.stringify({ runId: "test", sequence: snapshot.seq }),
+  });
 }
+const original = { ...snapshot };
+Object.assign(snapshot, presentation(snapshot));
+event();
+await wait(() => graph().includes("exec-17"));
+const nodes = rendered();
+assert.equal(nodes.length, expected.length);
+expected.forEach((token, i) => {
+  const step = snapshot.steps[i];
+  if (step) checkNode(nodes, "step", step.stepExecutionId, token);
+  else checkNode(nodes, "gate", "independent", token);
+});
+assert(graph().includes("<b>stage-4</b>" + chip(0)));
+const legend = graph().split('<div class="graphLegend">')[1].split("</div>")[0];
+const css = readFileSync("public/app.css", "utf8");
+palette.forEach(([, color], token) => {
+  assert(css.includes(".gs" + token + " {\n  background: #" + color + ";"));
+});
+assert.equal(legend, palette.map((_, token) => chip(token)).join(""));
+assert.doesNotMatch(graph(), /PRIVATE/);
+Object.assign(snapshot, original, { seq: snapshot.seq });
 broken = true;
 event();
 await wait(() => graph().includes("Graph unavailable"));

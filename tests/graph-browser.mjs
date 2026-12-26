@@ -1,6 +1,7 @@
 // TEST-003/004/006. Standalone fixture check. The packaged browser job also
 // invokes exercise(page, origin) on an isolated page with same-origin assets.
 import assert from "node:assert/strict";
+import { palette, presentation, expected } from "./graph-states.mjs";
 import { project } from "../public/graph.js";
 function fixture(size) {
   const stages = Array.from({ length: size }, (_, i) => ({
@@ -52,8 +53,18 @@ const benchmark = fixture(100);
 assert.equal(benchmark.steps.length, 1000);
 assert.equal(benchmark.gates.length, 100);
 assert.equal(project(benchmark).nodes.size, 1000);
+const sample = presentation(fixture(4));
+assert.deepEqual(
+  [...project(sample).nodes.keys()],
+  [
+    ...sample.steps.map((step) =>
+      JSON.stringify([sample.id, "step", step.stepExecutionId]),
+    ),
+    JSON.stringify([sample.id, "gate", "independent"]),
+  ],
+);
 
-export async function exercise(page, origin, measure = false) {
+export async function exercise(page, origin, measure = false, options = {}) {
   let run = fixture(4),
     status = 200;
   const unexpected = [],
@@ -193,6 +204,14 @@ export async function exercise(page, origin, measure = false) {
   await notify();
   await updated();
   await page.getByText("Run details", { exact: true }).waitFor();
+  await page.locator('nav a[href="#Runs"]').click();
+  await page.getByText("No matching runs.").waitFor();
+  await page.goBack();
+  await page.getByText("Retry graph").waitFor();
+  await page.goForward();
+  await page.getByText("No matching runs.").waitFor();
+  await page.goBack();
+  await page.getByText("Retry graph").waitFor();
   await page.evaluate(() => {
     window.ResizeObserver = window.originalObserver;
   });
@@ -204,6 +223,18 @@ export async function exercise(page, origin, measure = false) {
   status = 200;
   await page.getByText("Retry refresh").click();
   await updated();
+  run = presentation(run);
+  await notify();
+  await updated();
+  const forced = await page.evaluate(
+    () => matchMedia("(forced-colors: active)").matches,
+  );
+  if (options.forced) assert(forced);
+  if (options.zoom) {
+    await options.zoom(page, 2);
+    await navigate(page, run, 2, forced);
+    await options.zoom(page, 1);
+  } else await navigate(page, run, 1, forced);
   await nodes.first().click();
   status = 404;
   await notify();
@@ -259,7 +290,193 @@ export async function exercise(page, origin, measure = false) {
       refresh: p95(refresh),
     });
     assert(p95(initial) <= 2000 && p95(refresh) <= 500);
+
+    run = fixture(101);
+    await page.reload();
+    await updated();
+    assert.deepEqual(
+      await nodes.evaluateAll((items) =>
+        items.map((el) => JSON.parse(el.dataset.node)[2]),
+      ),
+      run.steps.map((step) => step.stepExecutionId),
+    );
+    await nodes.last().press("Enter");
+    assert.match(
+      await page.locator("#nodeDetail").innerText(),
+      /PRIVATE-report-1009"/,
+    );
+    await page.keyboard.press("Escape");
   }
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);
+}
+
+// TEST-010. Compute contrast over the actual ancestor backgrounds.
+function inspect(element, mode) {
+  const style = getComputedStyle(element);
+  const rgb = (value) => value.match(/[\d.]+/g).map(Number);
+  const over = ([r, g, b, a = 1], base) =>
+    [r, g, b].map((v, i) => v * a + base[i] * (1 - a));
+  function background(el) {
+    if (!el) return [255, 255, 255];
+    return over(
+      rgb(getComputedStyle(el).backgroundColor),
+      background(el.parentElement),
+    );
+  }
+  const luminance = (color) =>
+    color.reduce((sum, channel, i) => {
+      const v = channel / 255;
+      return (
+        sum +
+        [0.2126, 0.7152, 0.0722][i] *
+          (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      );
+    }, 0);
+  const bg = background(mode === "focus" ? element.parentElement : element);
+  const fg =
+    mode === "focus"
+      ? style.outlineColor
+      : mode === "line"
+        ? style.stroke
+        : style.color;
+  const a = luminance(bg),
+    b = luminance(over(rgb(fg), bg));
+  const box = element.getBoundingClientRect();
+  const region = element.closest(".graphScroll")?.getBoundingClientRect();
+  return {
+    ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    color: bg.map((v) => Math.round(v).toString(16).padStart(2, "0")).join(""),
+    focused:
+      document.activeElement === element &&
+      style.outlineStyle !== "none" &&
+      parseFloat(style.outlineWidth) > 0 &&
+      box.bottom > Math.max(region?.top ?? 0, 0) &&
+      box.top < Math.min(region?.bottom ?? innerHeight, innerHeight) &&
+      box.right > Math.max(region?.left ?? 0, 0) &&
+      box.left < Math.min(region?.right ?? innerWidth, innerWidth),
+  };
+}
+
+async function layout(page, selector) {
+  assert(
+    await page.evaluate((selector) => {
+      const boxes = [...document.querySelectorAll(selector)].map((el) =>
+        el.getBoundingClientRect(),
+      );
+      const dialog = document.querySelector("dialog[open]");
+      return (
+        document.documentElement.scrollWidth <= innerWidth &&
+        (!dialog || dialog.scrollWidth <= dialog.clientWidth) &&
+        boxes.length > 0 &&
+        boxes.every(
+          (a, i) =>
+            a.width &&
+            a.height &&
+            boxes
+              .slice(i + 1)
+              .every(
+                (b) =>
+                  a.right <= b.left ||
+                  b.right <= a.left ||
+                  a.bottom <= b.top ||
+                  b.bottom <= a.top,
+              ),
+        )
+      );
+    }, selector),
+    selector,
+  );
+}
+
+async function navigate(page, run, zoom, forced) {
+  const buttons = page.locator("[data-node]");
+  const legend = page.locator(".graphLegend .graphState");
+  assert.equal(await buttons.count(), expected.length);
+  assert.equal(await legend.count(), palette.length);
+  async function state(chip, token) {
+    const [label, color] = palette[token];
+    assert.equal(await chip.innerText(), label);
+    const result = await chip.evaluate(inspect, "text");
+    assert(result.ratio >= 4.5, label);
+    if (!forced) assert.equal(result.color, color, label);
+  }
+  for (const width of [320, 480, 800, 1280]) {
+    await page.setViewportSize({ width: width * zoom, height: 800 * zoom });
+    assert.equal(await page.evaluate(() => innerWidth), width);
+    await layout(page, ".graphLegend span");
+    await layout(page, ".graphStage button");
+    assert.match(
+      await page.locator(".graphParents").nth(3).innerText(),
+      /stage-1[\s\S]*stage-2/,
+    );
+    for (let i = 0; i < palette.length; i++) await state(legend.nth(i), i);
+    await state(page.locator(".graphStage > .graphState"), 0);
+    const line = page.locator(".graphLinks path").first();
+    assert((await line.evaluate(inspect, "line")).ratio >= 3);
+    const arrow = page.locator(".graphParents path").first();
+    assert((await arrow.evaluate(inspect, "line")).ratio >= 3);
+    await page.locator(".graphScroll").focus();
+    for (const [i, token] of expected.entries()) {
+      const button = buttons.nth(i);
+      const step = run.steps[i];
+      const gate = step
+        ? run.gates.find((g) => g.stepExecutionId === step.stepExecutionId)
+        : run.gates[0];
+      const id = step?.stepExecutionId ?? gate.id;
+      const key = JSON.stringify([run.id, step ? "step" : "gate", id]);
+      assert.equal(await button.getAttribute("data-node"), key);
+      await page.keyboard.press("Tab");
+      const focus = await button.evaluate(inspect, "focus");
+      assert(focus.focused && focus.ratio >= 3, id);
+      assert((await button.evaluate(inspect, "text")).ratio >= 4.5);
+      await state(button.locator(".graphState"), token);
+      const label = [
+        gate ? "Approval" : "agent",
+        step?.stage ?? gate.stage,
+        gate?.role ?? step.role,
+        step ? "Attempt " + step.attempt + " · Cycle 0" : "Gate",
+        id,
+      ].join(" · ");
+      const name = new RegExp("^" + palette[token][0] + "\\s*" + label + "$");
+      assert.equal(await page.getByRole("button", { name }).count(), 1);
+      for (const keypress of ["click", "Enter", "Space"]) {
+        if (keypress === "click") await button.click();
+        else await page.keyboard.press(keypress);
+        const detail = page.locator("#nodeDetail");
+        assert.equal(
+          await detail.locator("p").first().innerText(),
+          label + " · " + palette[token][0],
+        );
+        const text = await detail.innerText();
+        if (step?.report) {
+          assert(text.includes(step.report.text));
+          assert(text.includes(step.report.findings[0].summary));
+        } else if (step)
+          assert.match(text, /Report\s+Unavailable\s+Findings\s+Unavailable/);
+        assert.equal(text.includes("PRIVATE-artifact"), i === 0);
+        if (gate) {
+          assert(text.includes(JSON.stringify(gate.id)));
+          if (gate.subject) assert(text.includes(gate.subject));
+          if (gate.actor)
+            assert(text.includes(gate.actor) && text.includes(gate.outcome));
+          else assert(text.includes(step ? "Pending approval" : "Unavailable"));
+        }
+        await layout(page, "dialog[open] button");
+        const controls = page.getByRole("dialog").getByRole("button");
+        for (const control of await controls.all()) {
+          await control.scrollIntoViewIfNeeded();
+          await control.click({ trial: true });
+        }
+        if (keypress === "click")
+          await page.getByRole("button", { name: "Close details" }).click();
+        else await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          (id) => document.activeElement?.dataset.node === id,
+          key,
+        );
+      }
+    }
+    console.log({ width, zoom, forced, nodes: expected.length });
+  }
 }

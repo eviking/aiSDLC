@@ -24,19 +24,9 @@ The existing maintenance sweep uses configured days (initially 30) for terminal 
 
 Run each tests/graph*.mjs with Node 26.11.0 in a separate disposable copy. graph-api uses private SQLite, real request handlers and doubles for identity and unused parsers. graph-ui simulates DOM events. Neither establishes real OIDC, native keyboard, layout or paint results. The standalone graph-browser check validates the fixture only.
 
-For the separate packaged job, serve the immutable candidate on an isolated origin with external egress disabled. Use the existing Playwright development harness and a fresh context per engine. Pass the page and origin without a trailing slash to the exported exercise function in tests/graph-browser.mjs. For example, with the reference Chrome installation and GRAPH_ORIGIN set to the isolated service, run
+For TEST-010 and RELEASE-003, serve the immutable candidate on an isolated origin with external egress disabled. Set GRAPH_ORIGIN to that origin without a trailing slash. From the reviewed checkout with development dependencies and compatible browsers installed, run `node tests/graph-packaged.mjs --packaged`. It requires the tracked independent test-3 exercise and the repository exercise. Each runs in its own context against the same packaged assets with synthetic API responses. An import error or assertion failure fails the job. Plain Node execution only checks fixtures and imports.
 
-```sh
-node --input-type=module <<'JS'
-import {chromium} from "playwright-core";
-import {exercise} from "./tests/graph-browser.mjs";
-const browser=await chromium.launch({channel:"chrome"});
-try { await exercise(await browser.newPage(),process.env.GRAPH_ORIGIN,true); }
-finally { await browser.close(); }
-JS
-```
-
-Repeat interaction checks on Firefox and WebKit, at 200% browser zoom and in forced colors where available. Check focus, long labels, scroll containment, history back/forward, existing handoffs and approval constraints. Record machine, browser build and timing results for 100 stages, 1,000 executions and 100 linked approvals at five notifications per second for 60 seconds. Require p95 initial render at most 2 seconds and refresh at most 500 ms from snapshot receipt. Keep the timed browser run outside the 60-second Node worker.
+The headed runner prompts for native zoom using the browser menu. Automated runners can call `packaged(browser, origin, setZoom)` with an engine-specific native zoom driver. Record actual browser builds and native zoom settings. Require 320, 480, 800 and 1280 CSS pixels at both 100% and 200%. Viewport resizing alone cannot establish zoom. Keep unsupported browser or forced-color results explicit. Capture the per-engine interaction, zoom and forced-color results separately from the Chromium benchmark. Record machine, browser build and timing results for 100 stages, 1,000 executions and 100 linked approvals at five notifications per second for 60 seconds. Require p95 initial render at most 2 seconds and refresh at most 500 ms from snapshot receipt. Keep the timed browser run outside the 60-second Node worker.
 
 Build twice from clean copies with identical recorded Node base digest and package lock using the existing Dockerfile. Compare sha256sum public/app.js public/app.css public/graph.js public/run-live.js and npm ls --omit=dev --all inside both images. Record redacted UTC results, CI jobs, attempt IDs, head and tested SHAs, immutable digests, review and exceptions including authority, scope and expiry. Missing results remain unknown.
 
@@ -63,3 +53,28 @@ The local SHA-256 of concatenated file bytes in the following order was `80d96e0
 9. tests/graph.mjs
 
 Chrome exited during launch and Docker had no reachable daemon socket. Browser interactions, performance, production builds, rollout and rollback remain unverified. This local digest covers only the listed source and test files. The exact release commit, CI, review and artifact evidence remain separate.
+
+## Rework observation at 2026-12-26 11:39:17 UTC
+
+TEST-009 and TEST-010 were exercised locally on uncommitted changes over
+`0d9f272410485bbead7fd8b197fede8f4e42b022`. The SHA-256 of the concatenated
+bytes of public/run-live.js followed by tests/graph*.mjs in C locale filename
+order was `461c590c69e82fb1e82e7d033c7f3d28c6c1f769710e3da5786abfbd7b58af30`.
+
+Independent test-1 reproduced cursor 3 instead of 9 before repair. All four
+unchanged independent files and six graph .mjs files exited zero under Node
+26.11.0 in separate disposable copies without dependencies. The private SQLite
+check exercised maintenance expiry, snapshot recovery and resumed polling with
+unchanged retained rows. Denial and revocation checks used synthetic identities.
+Recovery uses the same authorized run read, keeps only watcher-local state and
+introduces no new storage, transfer, retention interval or migration.
+
+Four additional TypeScript suites initially lacked ajv in dependency-free
+copies. A subsequent copy lacked the playground fixture. With the offline
+locked install and fixture present, type checking succeeded and core,
+governance, policy and standards reported 20 passes and zero skips.
+Two clean local production installs matched on graph asset manifests and
+resolved dependency trees. Only the npm root directory names differed.
+The Docker daemon was unavailable. No native browser, accessibility, zoom,
+benchmark, image build, rollout or rollback results were obtained in this
+session. The controller must record those separately for the reviewed revision.

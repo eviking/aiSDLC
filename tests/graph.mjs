@@ -220,6 +220,7 @@ assert.equal(seen.at(-1), "deny");
 const timers = new Map();
 const saved = [globalThis.setInterval, globalThis.clearInterval];
 globalThis.setInterval = (fn, ms) => {
+  assert(!timers.has(ms), "duplicate subscription");
   timers.set(ms, fn);
   return ms;
 };
@@ -240,6 +241,80 @@ try {
   await flush();
   assert.equal(timers.size, 0);
   assert.deepEqual(seen.slice(-4), [5, "delay", 5, "deny"]);
+  // TEST-009. Expiry must consume a post-expiry authorized snapshot.
+  for (const scenario of [
+    "ordinary",
+    "overlap",
+    "retry",
+    "close",
+    "deny",
+    "fallback",
+  ]) {
+    const watcher = watchRun("past", {
+      ...opts,
+      stream: scenario === "fallback" ? opts.stream : null,
+    });
+    const accept = async (seq) => {
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].path, "runs/past");
+      requests.shift().resolve({ ...run, seq });
+      await flush();
+    };
+    watcher.refresh();
+    await accept(3);
+    if (scenario === "fallback") {
+      sources.at(-1).onerror();
+      assert(sources.at(-1).closed);
+      await accept(3);
+    }
+    const expire = async (cursor) => {
+      assert.equal(timers.size, 2);
+      const tick = timers.get(1000)();
+      assert.equal(requests[0].path, "runs/past/events?cursor=" + cursor);
+      if (scenario === "overlap") {
+        watcher.refresh();
+        watcher.refresh();
+      }
+      requests.shift().reject({ status: 410 });
+      await tick;
+      assert.equal(seen.at(-1), "delay");
+      if (scenario === "overlap") {
+        await accept(cursor || 6);
+        assert.equal(seen.at(-1), "delay");
+      }
+      assert.equal(timers.size, 0);
+      assert.equal(requests.length, 1);
+    };
+    await expire(0);
+    if (scenario === "close" || scenario === "deny") {
+      if (scenario === "close") watcher.close();
+      else watcher.failure({ status: 403 });
+      await accept(9);
+      assert.equal(seen.at(-1), scenario === "close" ? "delay" : "deny");
+      assert.equal(timers.size, 0);
+      continue;
+    }
+    if (scenario === "retry") {
+      requests.shift().reject({ status: 503 });
+      await flush();
+      assert.equal(timers.size, 0);
+      watcher.refresh();
+      await accept(2);
+      assert.equal(seen.at(-1), "delay");
+      assert.equal(timers.size, 0);
+      watcher.refresh();
+    }
+    await accept(9);
+    assert.equal(seen.at(-1), 9);
+    await expire(9);
+    await accept(12);
+    const tick = timers.get(1000)();
+    assert.equal(requests[0].path, "runs/past/events?cursor=12");
+    requests.shift().resolve({ events: [] });
+    await tick;
+    watcher.close();
+    assert.equal(timers.size, 0);
+  }
 } finally {
   [globalThis.setInterval, globalThis.clearInterval] = saved;
 }

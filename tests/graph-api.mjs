@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { watchRun } from "../public/run-live.js";
 import { project, nodeDetail } from "../public/graph.js";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "graph-"));
 Object.assign(process.env, {
@@ -123,6 +124,7 @@ try {
       r.headers["Content-Type"],
       asset.endsWith("js") ? /javascript/ : /css/,
     );
+    assert.match(r.headers["Content-Security-Policy"], /^default-src 'self';/);
     assert.equal(r.text, fs.readFileSync("public/" + asset, "utf8"));
   }
   assert.match(
@@ -210,18 +212,58 @@ try {
     "update runs set body=json_set(body,'$.status','succeeded','$.completed','2000-01-01') where id='a'",
   );
   const { sweep } = await import("../maintenance.ts");
-  sweep();
-  assert.equal((await request("runs/a/events?cursor=0")).status, 410);
-  const expired = JSON.parse((await request("runs/a")).text);
-  assert.equal(expired.steps.length, 0);
-  assert.equal((await request("runs/a/artifacts/file-a")).status, 404);
-  assert.equal(
-    fs.existsSync(path.join(data, "objects", hash("PRIVATE-file-a"))),
-    false,
-  );
-  assert.equal(expired.gates[0].actor, "other");
-  assert.equal(project(expired).nodes.size, 1);
-  assert.doesNotMatch(JSON.stringify(expired), /PRIVATE-a/);
+  // TEST-009. Resume against retained state without writing to SQLite.
+  const timers = new Map();
+  const original = [globalThis.setInterval, globalThis.clearInterval];
+  const paths = [];
+  const applied = [];
+  const recovered = Promise.withResolvers();
+  const watcher = watchRun("a", {
+    read: async (path) => {
+      paths.push(path);
+      const response = await request(path);
+      if (response.status !== 200) throw { status: response.status };
+      return JSON.parse(response.text);
+    },
+    apply: (run) => {
+      applied.push(run.seq);
+      if (applied.length === 3) recovered.resolve();
+    },
+    delayed: () => applied.push("delay"),
+    denied: () => recovered.reject(Error("Unexpected denial")),
+    append: assert.fail,
+  });
+  try {
+    globalThis.setInterval = (fn, ms) => {
+      timers.set(ms, fn);
+      return ms;
+    };
+    globalThis.clearInterval = (ms) => timers.delete(ms);
+    await watcher.refresh();
+    sweep();
+    assert.equal((await request("runs/a/events?cursor=0")).status, 410);
+    const expired = JSON.parse((await request("runs/a")).text);
+    assert.equal(expired.steps.length, 0);
+    assert.equal((await request("runs/a/artifacts/file-a")).status, 404);
+    assert.equal(
+      fs.existsSync(path.join(data, "objects", hash("PRIVATE-file-a"))),
+      false,
+    );
+    assert.equal(expired.gates[0].actor, "other");
+    assert.equal(project(expired).nodes.size, 1);
+    assert.doesNotMatch(JSON.stringify(expired), /PRIVATE-a/);
+    const retained = snapshot();
+    await timers.get(1000)();
+    assert.deepEqual(paths, ["runs/a", "runs/a/events?cursor=0", "runs/a"]);
+    await recovered.promise;
+    assert.deepEqual(applied, [expired.seq, "delay", expired.seq]);
+    await timers.get(1000)();
+    assert.equal(paths.at(-1), "runs/a/events?cursor=" + expired.seq);
+    assert.deepEqual(snapshot(), retained);
+  } finally {
+    watcher.close();
+    [globalThis.setInterval, globalThis.clearInterval] = original;
+  }
   db.close();
 } finally {
   fs.rmSync(data, { recursive: true, force: true });

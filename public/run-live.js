@@ -4,6 +4,7 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
   let closed = false,
     busy = false,
     pending = false,
+    resync = false,
     source,
     poll,
     heartbeat,
@@ -35,7 +36,7 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
     disconnect();
     delayed();
     if (error?.status === 410) {
-      cursor = sequence;
+      resync = true;
       refresh();
     }
   }
@@ -93,19 +94,28 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
       return;
     }
     busy = true;
+    const recovering = resync;
     try {
       const next = await read(path);
       if (closed) return;
       if (next.id !== id || !Number.isSafeInteger(next.seq) || next.seq < 0)
         return failure({ status: 404 });
-      if (next.seq < sequence || (removed && !next.removed)) {
+      if (
+        next.seq < sequence ||
+        (recovering && next.seq < cursor) ||
+        (removed && !next.removed)
+      ) {
         if (!heartbeat) delayed();
         return;
       }
+      apply(next);
       sequence = next.seq;
       removed = !!next.removed;
-      if (removed) cursor = sequence;
-      apply(next);
+      // Apply any in-flight retention changes, but only a post-expiry read
+      // can restore freshness and establish a new cursor.
+      if (resync && !recovering) return delayed();
+      if (removed || recovering) cursor = sequence;
+      resync = false;
       connect();
     } catch (error) {
       failure(error);
