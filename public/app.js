@@ -1,4 +1,4 @@
-import { watchRun } from "./run-live.js";
+import { statusFor, watchRun } from "./run-live.js";
 import { code, prose, output as pre, detail, artifactView } from "./output.js";
 const $ = (s) => document.querySelector(s),
   view = $("section"),
@@ -1955,24 +1955,6 @@ function prdView(r) {
       )
       .join("")
   );
-}
-function statusFor(s) {
-  if (s.reusedAt) return "plan reused";
-  if (s.routedTo === "Product") return "sent to Product";
-  if (
-    s.status === "succeeded" &&
-    s.report &&
-    (s.report.verdict !== "pass" ||
-      s.report.assessments?.some((a) => a.outcome !== "pass") ||
-      s.report.requirementChecks?.some((a) => a.outcome !== "pass") ||
-      s.report.findings?.some(
-        (f) => f.status === "open" && ["high", "critical"].includes(f.severity),
-      ))
-  )
-    return "changes requested";
-  if (s.phase === "diagnose" && s.report?.diagnosis)
-    return s.report.diagnosis.cause + " issue";
-  return String(s.status ?? "unknown").replaceAll("_", " ");
 }
 function handoffDetail(id) {
   const matches = run.steps.filter((x) => x.stepExecutionId === id);

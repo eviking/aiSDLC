@@ -139,3 +139,22 @@ export function watchRun(id, { read, stream, apply, append, delayed, denied }) {
   }
   return { refresh, close, failure };
 }
+
+export function statusFor(s) {
+  if (s.reusedAt) return "plan reused";
+  if (s.routedTo === "Product") return "sent to Product";
+  if (
+    s.status === "succeeded" &&
+    s.report &&
+    (s.report.verdict !== "pass" ||
+      s.report.assessments?.some((a) => a.outcome !== "pass") ||
+      s.report.requirementChecks?.some((a) => a.outcome !== "pass") ||
+      s.report.findings?.some(
+        (f) => f.status === "open" && ["high", "critical"].includes(f.severity),
+      ))
+  )
+    return "changes requested";
+  if (s.phase === "diagnose" && s.report?.diagnosis)
+    return s.report.diagnosis.cause + " issue";
+  return String(s.status ?? "unknown").replaceAll("_", " ");
+}
