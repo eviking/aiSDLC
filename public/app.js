@@ -1,3 +1,4 @@
+import { statusFor, watchRun } from "./run-live.js";
 import { code, prose, output as pre, detail, artifactView } from "./output.js";
 const $ = (s) => document.querySelector(s),
   view = $("section"),
@@ -77,6 +78,9 @@ async function api(path, data, method = data ? "POST" : "GET", text = false) {
     path += "?project=" + activeProject;
   const res = await fetch("/api/v1/" + path, {
     method,
+    ...(method === "GET" && path.startsWith("runs/") && !text
+      ? { signal: AbortSignal.timeout(15000) }
+      : {}),
     headers: {
       "Content-Type": "application/json",
       "Idempotency-Key": crypto.randomUUID(),
@@ -86,11 +90,19 @@ async function api(path, data, method = data ? "POST" : "GET", text = false) {
       ? {}
       : { body: JSON.stringify(data) }),
   });
-  if (!res.ok) throw Error((await res.json()).error.message);
+  if (!res.ok) {
+    const error = new Error(
+      path.startsWith("runs/") && method === "GET"
+        ? "Run data unavailable"
+        : (await res.json()).error.message,
+    );
+    throw Object.assign(error, { status: res.status });
+  }
   return text ? res.text() : res.json();
 }
 function dialog(title, html) {
   if (modal.querySelector("output")) document.body.append($("output"));
+  modal.setAttribute("aria-label", title);
   modal.innerHTML =
     row("<h2>" + esc(title) + "</h2>" + btn("close", "×")) + html;
   modal.showModal();
@@ -200,7 +212,7 @@ function overview(rs, m) {
             .map(
               (x) =>
                 '<a href="#Runs/' +
-                x.id +
+                esc(x.id) +
                 '"><span class="pin ' +
                 esc(x.status) +
                 '"></span><div><b>' +
@@ -228,7 +240,7 @@ function overview(rs, m) {
             .map(
               (r) =>
                 '<a class="deliveryRow" href="#Runs/' +
-                r.id +
+                esc(r.id) +
                 '"><div><b>' +
                 esc(r.task) +
                 "</b><small>" +
@@ -295,6 +307,7 @@ function runTabs() {
 }
 function showPanel(key) {
   runPanel = key;
+  if (key === "events") feed();
   for (const el of document.querySelectorAll("[data-pane]"))
     el.hidden = el.dataset.pane !== key;
   for (const el of document.querySelectorAll(".runTabs button"))
@@ -346,7 +359,7 @@ function items(rs) {
           '<div class="item">' +
           row(
             '<a href="#Runs/' +
-              (r.runId || r.id) +
+              esc(r.runId || r.id) +
               '"><b>' +
               esc(r.task) +
               "</b></a>" +
@@ -361,19 +374,41 @@ function items(rs) {
       .join("") || "<p>No matching runs.</p>"
   );
 }
-async function load() {
+let route = 0,
+  graph,
+  model,
+  selectedNode;
+function clearRun() {
+  $("#runStatus")?.remove();
+  cancelAnimationFrame(feedFrame);
+  feedFrame = null;
+  model?.observer?.disconnect();
   live?.close();
+  live = run = model = selectedNode = selection = null;
   events = [];
-  paused = false;
   pending = [];
-  selection = null;
+  if (modal.open) modal.close();
+  if (modal.querySelector("output")) document.body.append($("output"));
+  modal.replaceChildren();
+  modal.setAttribute("aria-label", "");
+  $("output").hidden = true;
+  $("output").textContent = "";
+  view.replaceChildren();
+}
+async function load() {
+  const version = ++route;
+  clearRun();
+  paused = false;
   historyRound = null;
   runPanel = "summary";
   const [p, id] = location.hash.slice(1).split("/");
   page = pages.includes(p) ? p : "Overview";
   try {
-    state = await api("providers");
+    const providers = await api("providers");
+    if (version !== route) return;
+    state = providers;
   } catch (e) {
+    if (version !== route) return;
     view.innerHTML = card(
       "Sign in",
       field("OIDC bearer token", "token", "").replace(
@@ -424,15 +459,22 @@ async function load() {
   $("header").innerHTML =
     "<h1>" + page + "</h1>" + btn("new", "＋ New run", "primary");
   if (id && page === "Runs") {
-    run = await api("runs/" + id);
-    renderRun();
-    subscribe();
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+      view.textContent = "Run unavailable";
+      return;
+    }
+    view.innerHTML = '<p role="status">Loading run…</p>';
+    graph = await import("./graph.js").catch(() => null);
+    if (version !== route) return;
+    subscribe(id);
     return;
   }
   if (["Overview", "Runs"].includes(page)) {
     const rs = await api("runs?limit=500");
+    if (version !== route) return;
     if (page === "Overview") {
-      overview(rs, await api("metrics"));
+      const metrics = await api("metrics");
+      if (version === route) overview(rs, metrics);
     } else {
       view.innerHTML = card(
         "Run history",
@@ -454,14 +496,17 @@ async function load() {
           ),
         ));
     }
-  } else if (page === "Approvals")
-    view.innerHTML = card("Your decision queue", items(await api("approvals")));
-  else if (["Workflows", "Agents"].includes(page)) {
+  } else if (page === "Approvals") {
+    const queue = await api("approvals");
+    if (version === route)
+      view.innerHTML = card("Your decision queue", items(queue));
+  } else if (["Workflows", "Agents"].includes(page)) {
     if (
       !state.repositories.some((x) => !x.demo && String(x.id) === activeProject)
     )
       activeProject = "";
     workflow = await api("workflows");
+    if (version !== route) return;
     definition =
       workflow.draft?.definition || structuredClone(workflow.versions.at(-1));
     edit();
@@ -1911,33 +1956,18 @@ function prdView(r) {
       .join("")
   );
 }
-function statusFor(s) {
-  if (s.reusedAt) return "plan reused";
-  if (s.routedTo === "Product") return "sent to Product";
-  if (
-    s.status === "succeeded" &&
-    s.report &&
-    (s.report.verdict !== "pass" ||
-      s.report.assessments?.some((a) => a.outcome !== "pass") ||
-      s.report.requirementChecks?.some((a) => a.outcome !== "pass") ||
-      s.report.findings.some(
-        (f) => f.status === "open" && ["high", "critical"].includes(f.severity),
-      ))
-  )
-    return "changes requested";
-  if (s.phase === "diagnose" && s.report?.diagnosis)
-    return s.report.diagnosis.cause + " issue";
-  return s.status.replaceAll("_", " ");
-}
 function handoffDetail(id) {
-  const s = run.steps.find((x) => x.stepExecutionId === id),
+  const matches = run.steps.filter((x) => x.stepExecutionId === id);
+  if (!id || matches.length !== 1)
+    return dialog("Handoff", "Execution unavailable");
+  const s = matches[0],
     o = s.report,
     stage = run.stages.find((x) => x.id === s.stage);
   const file = (key, title) => (key ? btn("file:" + key, title) : "");
   const gate = run.gates.find((g) => g.stepExecutionId === id);
   const docs = run.artifacts.filter(
     (a) =>
-      a.producer.stepExecutionId === id &&
+      a.producer?.stepExecutionId === id &&
       !["context", "report"].includes(a.name),
   );
   const from = s.handoff?.from || stage.dependsOn || ["request"],
@@ -1953,7 +1983,7 @@ function handoffDetail(id) {
         "<small>" +
         date(s.started) +
         " · Attempt " +
-        s.attempt +
+        esc(s.attempt) +
         "</small>",
     ) +
       '<div class="route">' +
@@ -2442,7 +2472,7 @@ function renderRun() {
             esc(r.repo.name) +
             (r.repo.demo ? " · Demo" : "") +
             " · Round " +
-            (r.cycle + 1) +
+            esc(r.cycle + 1) +
             " · " +
             esc(r.workflow.version) +
             "</small>" +
@@ -2453,7 +2483,9 @@ function renderRun() {
                 esc(r.risk.basis) +
                 "</small>"
               : "") +
-            (r.pull
+            (/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(
+              r.pull?.url,
+            )
               ? '<a class="pr-link" rel="noopener noreferrer" target="_blank" href="' +
                 esc(r.pull.url) +
                 '">' +
@@ -2513,6 +2545,7 @@ function renderRun() {
             ) +
             '<div id="inspect"></div>'),
     ) +
+    '<article id="workflowGraph"></article>' +
     runTabs() +
     '<div data-pane="summary">' +
     (r.environmentRetries?.length
@@ -2709,55 +2742,186 @@ function renderRun() {
     "</div>";
   showPanel(runPanel);
   if (selection != null) actions.step(selection);
-  feed();
+}
+let feedFrame;
+function scheduleFeed() {
+  feedFrame ??= requestAnimationFrame(() => {
+    feedFrame = null;
+    feed();
+  });
 }
 function feed() {
-  if ($("#feed"))
+  if ($("#feed") && runPanel === "events")
     $("#feed").innerHTML = events
       .slice(-300)
       .reverse()
       .map((e) =>
-        detail(e.sequence + "  " + e.type + "  " + (e.producer.role || ""), e),
+        detail(e.sequence + "  " + e.type + "  " + (e.producer?.role || ""), e),
       )
       .join("");
 }
-function subscribe() {
-  const id = run.id;
-  if (token) {
-    let cursor = 0;
-    const timer = setInterval(async () => {
-      const b = await api("runs/" + id + "/events?cursor=" + cursor);
-      cursor = b.cursor;
-      b.events.forEach(receive);
-    }, 1000);
-    live = { close: () => clearInterval(timer) };
-  } else {
-    live = new EventSource("/api/v1/runs/" + id + "/stream");
-    live.onmessage = (e) => receive(JSON.parse(e.data));
-  }
-  let timer;
-  function receive(e) {
-    if (paused) {
-      pending.push(e);
-      return;
-    }
-    events.push(e);
-    if (!timer)
-      timer = setTimeout(async () => {
-        timer = null;
-        if (location.hash !== "#Runs/" + id) return;
-        const r = await api("runs/" + id);
-        if (
-          r.seq !== run.seq &&
-          !(run.status === "waiting_approval" && r.status === run.status)
-        ) {
-          run = r;
-          renderRun();
-        } else feed();
-      }, 250);
+function graphDetail(key) {
+  const node = model?.nodes.get(key);
+  if (!node) return;
+  selectedNode = key;
+  const html = graph.nodeDetail(node, esc);
+  if (modal.open && $("#nodeDetail")) $("#nodeDetail").innerHTML = html;
+  else {
+    dialog(
+      node.approval ? "Approval details" : "Execution details",
+      '<div id="nodeDetail">' + html + "</div>",
+    );
+    modal.querySelector("button").setAttribute("aria-label", "Close details");
   }
 }
+function nodeButton(key) {
+  return [...view.querySelectorAll("[data-node]")].find(
+    (el) => el.dataset.node === key,
+  );
+}
+modal.addEventListener("close", () => {
+  if (selectedNode && !modal.open) {
+    nodeButton(selectedNode)?.focus();
+    selectedNode = null;
+    if (modal.querySelector("output")) document.body.append($("output"));
+    modal.replaceChildren();
+  }
+});
+function refreshWarning() {
+  $("#refreshWarning")?.remove();
+  view.insertAdjacentHTML(
+    "afterbegin",
+    '<p id="refreshWarning" role="alert">Updates delayed. ' +
+      btn("refreshRun", "Retry refresh") +
+      "</p>",
+  );
+}
+function applyRun(next) {
+  $("#refreshWarning")?.remove();
+  if (run && run.seq === next.seq && run.removed === next.removed && model) {
+    return;
+  }
+  const old = $(".graphScroll"),
+    focused = document.activeElement;
+  const sameGate =
+    run?.status === "waiting_approval" &&
+    next.status === "waiting_approval" &&
+    run.gates.at(-1)?.id === next.gates.at(-1)?.id &&
+    run.gates.at(-1)?.digest === next.gates.at(-1)?.digest;
+  const drafts = sameGate
+    ? [...view.querySelectorAll("textarea,input")].map((el) => [
+        el.id,
+        el.value,
+        el.checked,
+      ])
+    : [];
+  if (next.removed) {
+    if (modal.querySelector("output")) document.body.append($("output"));
+    events = [];
+    pending = [];
+    modal.setAttribute("aria-label", "");
+    modal.close();
+    modal.replaceChildren();
+    selectedNode = null;
+  }
+  model?.observer?.disconnect();
+  run = next;
+  model = null;
+  try {
+    renderRun();
+  } catch {
+    view.innerHTML =
+      '<article id="workflowGraph"></article>' +
+      card(
+        "Run details",
+        detail("Executions", run.steps) + detail("Decision history", run.gates),
+      );
+  }
+  for (const [id, value, checked] of drafts) {
+    const el = document.getElementById(id);
+    if (el && view.contains(el)) {
+      el.value = value;
+      el.checked = checked;
+      if (el.id === focused.id) el.focus({ preventScroll: true });
+    }
+  }
+  const host = $("#workflowGraph");
+  try {
+    model = graph.project(run, statusFor);
+    host.innerHTML = graph.graphHTML(run, model, esc);
+    const region = $(".graphScroll");
+    graph.connectStages(region, model);
+    if (old) {
+      region.scrollTop = old.scrollTop;
+      region.scrollLeft = old.scrollLeft;
+    }
+    if (old && focused === old) region.focus({ preventScroll: true });
+    if (focused?.dataset.node) {
+      const target = nodeButton(focused.dataset.node);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    if (selectedNode && modal.open) {
+      if (model.nodes.has(selectedNode)) {
+        if ($("#nodeDetail")) graphDetail(selectedNode);
+      } else {
+        selectedNode = null;
+        modal.close();
+        modal.replaceChildren();
+      }
+    }
+  } catch {
+    model?.observer?.disconnect();
+    model = null;
+    if (selectedNode) {
+      selectedNode = null;
+      modal.close();
+      modal.replaceChildren();
+    }
+    host.innerHTML = "Graph unavailable. " + btn("refreshRun", "Retry graph");
+  }
+  $("#runStatus").textContent =
+    run.status +
+    " · " +
+    (run.stages[run.index]?.id || "No current stage") +
+    " · Update " +
+    run.seq;
+}
+function subscribe(id) {
+  $("header").insertAdjacentHTML(
+    "beforeend",
+    '<small id="runStatus" role="status"></small>',
+  );
+  live = watchRun(id, {
+    read: api,
+    stream: token ? null : (path) => new EventSource("/api/v1/" + path),
+    append: (event) => {
+      if (paused) {
+        pending.push(event);
+        if (pending.length > 300) pending.shift();
+      } else {
+        events.push(event);
+        if (events.length > 300) events.shift();
+        scheduleFeed();
+      }
+    },
+    apply: applyRun,
+    delayed: refreshWarning,
+    denied: () => {
+      route++;
+      clearRun();
+      view.innerHTML = card("Run unavailable", btn("reloadRun", "Retry"));
+    },
+  });
+  live.refresh();
+}
 const actions = {
+  reloadRun: load,
+  refreshRun: async () => {
+    const current = live;
+    graph ??= await import("./graph.js").catch(() => null);
+    if (current === live) current?.refresh();
+  },
   phase: inspectPhase,
   panel: showPanel,
   connection: editConnection,
@@ -2802,10 +2966,12 @@ const actions = {
     return load();
   },
   new: async (retryId) => {
+    const version = route;
     const prior = retryId && run?.id === retryId ? run : null;
     const globalVersions = (
       await api("workflows?limit=500")
     ).versions.reverse();
+    if (version !== route || (prior && prior !== run)) return;
     let vs = globalVersions;
     dialog(
       "Start a delivery run",
@@ -2924,7 +3090,8 @@ const actions = {
     if (!paused) {
       events.push(...pending);
       pending = [];
-      load();
+      feed();
+      $("[data-a=pause]").textContent = "Pause";
     } else $("[data-a=pause]").textContent = "Resume";
   },
   step: (i) => {
@@ -2940,14 +3107,43 @@ const actions = {
       ) || "Pending";
   },
   file: async (id) => {
-    let v = await api(
-      "runs/" + run.id + "/artifacts/" + id,
-      undefined,
-      "GET",
-      true,
-    );
+    const current = live,
+      origin = selectedNode,
+      snapshot = run;
+    if (
+      !/^[\w-]+$/.test(id) ||
+      run.artifacts.filter((a) => a.id === id).length !== 1
+    )
+      return;
+    let v;
+    try {
+      v = await api(
+        "runs/" + run.id + "/artifacts/" + id,
+        undefined,
+        "GET",
+        true,
+      );
+    } catch (error) {
+      if (current === live) current?.failure(error);
+      return;
+    }
+    if (
+      current !== live ||
+      origin !== selectedNode ||
+      (origin && !modal.open) ||
+      run.removed ||
+      snapshot.artifacts.find((a) => a.id === id)?.digest !==
+        run.artifacts.find((a) => a.id === id)?.digest
+    )
+      return;
     const a = run.artifacts.find((a) => a.id === id);
-    if (a?.mediaType === "application/json") v = JSON.parse(v);
+    if (a?.mediaType === "application/json") {
+      try {
+        v = JSON.parse(v);
+      } catch {
+        return dialog("Artifact", "Content unavailable");
+      }
+    }
     const title = human(a?.name || "artifact");
     if (a?.name === "feedback")
       return dialog(
@@ -3137,6 +3333,8 @@ for (const a of ["cancel", "resume", "fork"])
     else await load();
   };
 document.onclick = async (e) => {
+  const node = e.target.closest("[data-node]");
+  if (node) return graphDetail(node.dataset.node);
   const action = e.target.closest("[data-a]")?.dataset.a;
   if (action) {
     const [a, id] = action.split(":");

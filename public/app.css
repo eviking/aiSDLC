@@ -1181,3 +1181,154 @@ article > h2 {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.graphLegend,
+.graphParents,
+.graphStage {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.graphScroll {
+  max-height: 65vh;
+  overflow: auto;
+  padding: 6px;
+  margin-top: 1rem;
+}
+.graphRow {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) minmax(17rem, 3fr);
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+.graphParents {
+  align-content: center;
+  justify-content: flex-end;
+}
+.graphParents span {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 6px;
+}
+.graphParents svg {
+  flex: none;
+  color: var(--accent);
+}
+.graphStage {
+  background: var(--bg);
+  padding: 0.75rem;
+  border-radius: 10px;
+}
+.graphStage b {
+  width: 100%;
+}
+.graphStage button {
+  text-align: left;
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.graphState {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid currentColor;
+}
+.graphStage .graphState {
+  margin-right: 0.5rem;
+}
+.graphScroll:focus-visible,
+.graphStage button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.gs0 {
+  background: #475569;
+}
+.gs1 {
+  background: #1557ad;
+}
+.gs2 {
+  background: #874600;
+}
+.gs3 {
+  background: #6831aa;
+}
+.gs4 {
+  background: #126338;
+}
+.gs5 {
+  background: #ad182d;
+}
+.gs6 {
+  background: #465879;
+}
+.gs7 {
+  background: #943900;
+}
+.gs8 {
+  background: #623a56;
+}
+.gs9 {
+  background: #9a2158;
+}
+.gs10 {
+  background: #164c79;
+}
+.gs11 {
+  background: #156054;
+}
+.gs12 {
+  background: #10633f;
+}
+.gs13 {
+  background: #a0182b;
+}
+.gs14 {
+  background: #8b390e;
+}
+.gs15 {
+  background: #554582;
+}
+.gs16 {
+  background: #58547b;
+}
+.gs17 {
+  background: #50545b;
+}
+.gs18 {
+  background: #42464d;
+}
+.graphCanvas {
+  position: relative;
+  padding-left: 60px;
+  min-width: 32rem;
+}
+.graphLinks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: none;
+  pointer-events: none;
+}
+#runStatus {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@media (forced-colors: active) {
+  .graphLinks {
+    stroke: CanvasText;
+  }
+  .graphScroll:focus-visible,
+  .graphStage button:focus-visible {
+    outline-color: Highlight;
+  }
+}
