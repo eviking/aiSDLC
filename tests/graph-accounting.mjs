@@ -78,3 +78,26 @@ meter.notify(5);
 assert.throws(() => meter.finish(4), /Incomplete delivery/);
 meter.receive(snapshot(5), 700);
 assert.throws(() => meter.finish(4), /Missing render at 5/);
+
+// IMPLEMENTATION-005 / TEST-009. Invalid receipts remain fatal across paints.
+const valid = snapshot(2);
+for (const invalid of [
+  null,
+  { ...valid, steps: "PRIVATE-steps" },
+  { ...valid, steps: [null, ...valid.steps] },
+  { ...valid, steps: [{}] },
+  { ...valid, steps: [{ stepExecutionId: "exec-0", status: "PRIVATE-state" }] },
+  ...[1, 2.5, 3, "2", "PRIVATE-seq", Number.MAX_SAFE_INTEGER + 1].map(
+    (seq) => ({ ...valid, seq }),
+  ),
+]) {
+  for (const painted of [false, true]) {
+    const check = start();
+    const view = rendered(2);
+    check.frame(2, view, 20);
+    if (painted) check.frame(2, view, 36);
+    assert.equal(check.receive(invalid, 50), undefined);
+    assert.equal(check.frame(2, view, 66), true);
+    assert.throws(() => check.finish(1), { message: "Invalid benchmark receipt" });
+  }
+}

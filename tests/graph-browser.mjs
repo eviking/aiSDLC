@@ -78,24 +78,28 @@ export function refreshMeter() {
       if (seq !== notifications + 1) failure = "Notification order";
     },
     receive(run, started, previous) {
-      const seq = run.seq;
-      if (seq === latest) {
-        duplicates++;
-        return;
-      }
+      const seq = run?.seq;
+      const steps = run?.steps;
+      const targets = Array.isArray(steps)
+        ? steps.filter((step) => step?.stepExecutionId === "exec-0")
+        : [];
       if (
-        run.id !== "fixture" ||
+        run?.id !== "fixture" ||
         !Number.isSafeInteger(seq) ||
         seq < latest ||
-        seq > notifications + 1
+        seq > notifications + 1 ||
+        targets.length !== 1 ||
+        steps.some((step) => typeof step?.stepExecutionId !== "string") ||
+        targets[0].status !== (seq % 2 ? "running" : "retrying")
       ) {
         failure = "Invalid benchmark receipt";
         return;
       }
-      const state = seq % 2 ? "running" : "retrying";
-      const targets = run.steps.filter((s) => s.stepExecutionId === "exec-0");
-      if (targets.length !== 1 || targets[0].status !== state)
-        failure = "Invalid fixture at " + seq + " expected " + state;
+      const state = targets[0].status;
+      if (seq === latest) {
+        duplicates++;
+        return;
+      }
       // Keep missing samples for diagnostics without retaining detached graphs.
       const prior = records.get(latest);
       if (prior) {
@@ -200,9 +204,16 @@ export async function exercise(page, origin, measure = false, options = {}) {
     const json = Response.prototype.json;
     Response.prototype.json = async function () {
       const data = await json.call(this);
-      if (data?.id === "fixture") {
-        const started = (window.receipt = performance.now());
-        const meter = window.meter;
+      const started = performance.now();
+      const meter = window.meter;
+      const url = meter && this.url ? new URL(this.url) : null;
+      if (
+        meter
+          ? url?.origin === location.origin &&
+            url.pathname === "/api/v1/runs/fixture"
+          : data?.id === "fixture"
+      ) {
+        if (!meter) window.receipt = started;
         if (meter) {
           const key = JSON.stringify(["fixture", "step", "exec-0"]);
           const selector = "#workflowGraph [data-node='" + key + "']";
@@ -380,6 +391,26 @@ export async function exercise(page, origin, measure = false, options = {}) {
       initial.push(await elapsed());
       assert.equal(await nodes.count(), 1000);
     }
+    // TEST-009. Route by response URL even if the payload claims another run.
+    assert.equal(await page.evaluate(async () => {
+      const seen = [];
+      window.meter = { receive(data) { seen.push(data.id); } };
+      try {
+        const path = "/api/v1/runs/fixture";
+        for (const [url, id] of [
+          [location.origin + "/api/v1/runs", "fixture"],
+          ["https://other.invalid" + path, "fixture"],
+          [location.origin + path, "foreign"],
+        ]) {
+          const response = Response.json({ id });
+          Object.defineProperty(response, "url", { value: url });
+          await response.json();
+        }
+        return seen.length === 1 && seen[0] === "foreign";
+      } finally {
+        delete window.meter;
+      }
+    }), true);
     await page.evaluate(refreshMeter);
     // Schedule all deliveries independently of browser round trips.
     const start = performance.now();
